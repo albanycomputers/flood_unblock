@@ -1,5 +1,5 @@
 name = Flood unblock
-description = "Interface for unblocking IP's that are blocked by the flood table"
+description = Lists and clears logins and password resets blocked by flood control.
 backdrop = 1.x
 type = module
 configure = admin/config/people/flood-unblock
