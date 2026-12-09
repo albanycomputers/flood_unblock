@@ -12,6 +12,14 @@ Grant the "Unblock flood-controlled logins" permission to the roles that need it
 
 Manage the flood table entries under "Administer" -> "Configuration" -> "User Accounts" -> "Flood Unblock".
 
+Bee commands
+------------
+
+With [Bee](https://github.com/backdrop-contrib/bee), blocks can be listed and cleared from the command line, which helps when the admin is the one locked out:
+
+- `bee flood-list` lists every flood entry; add `--blocked` for current blocks only.
+- `bee flood-unblock jsmith` clears every entry for an account; `bee flood-unblock 203.0.113.5` for an IP address; `bee flood-unblock --all` clears them all.
+
 License
 -------
 
