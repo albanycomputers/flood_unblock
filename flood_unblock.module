@@ -37,25 +37,19 @@ function flood_unblock_permission() {
 }
 
 /**
- * The function that clear the flood.
+ * Clears flood entries for an event.
+ *
+ * @param string $type
+ *   The flood event name, e.g. 'failed_login_attempt_user'.
+ * @param string|null $identifier
+ *   The identifier to clear, or NULL to clear every entry for the event.
  */
-function flood_unblock_clear_event($type, $identifier) {
-  $txn = db_transaction();
-  try {
-    $query = db_delete('flood')->condition('event', $type);
-    if (isset($identifier)) {
-      $query->condition('identifier', $identifier);
-    }
-    $success = $query->execute();
-    if ($success) {
-      backdrop_set_message(t('Flood entries cleared.'), 'status', FALSE);
-    }
+function flood_unblock_clear_event($type, $identifier = NULL) {
+  if (isset($identifier)) {
+    flood_clear_event($type, $identifier);
   }
-  catch (Exception $e) {
-    // Something went wrong somewhere, so roll back now.
-    $txn->rollback();
-    // Log the exception to watchdog.
-    watchdog_exception('type', $e);
-    backdrop_set_message("Error: " . $e, 'error');
+  else {
+    // flood_clear_event() would use the current request's IP address here.
+    db_delete('flood')->condition('event', $type)->execute();
   }
 }
