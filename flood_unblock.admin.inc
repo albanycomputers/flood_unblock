@@ -120,6 +120,7 @@ function flood_unblock_settings_submit($form, &$form_state) {
 
     }
   }
+  backdrop_set_message(t('Flood entries cleared.'));
 }
 
 /**
@@ -130,12 +131,16 @@ function flood_unblock_settings_submit($form, &$form_state) {
  */
 function  _flood_unblock_get_entries() {
   $entries = array();
+  $config = config('user.flood');
 
+  // Count only attempts inside the event's window, as flood_is_allowed()
+  // does. Older rows no longer count towards a block and wait for cron.
   $query = db_select('flood', 'f');
   $query->addField('f', 'identifier');
   $query->addField('f', 'identifier', 'ip');
   $query->addExpression('count(*)', 'count');
   $query->condition('f.event', 'failed_login_attempt_ip');
+  $query->condition('f.timestamp', REQUEST_TIME - $config->get('flood_ip_window'), '>');
   $query->groupBy('identifier');
 
   $results = $query->execute();
@@ -156,10 +161,14 @@ function  _flood_unblock_get_entries() {
     );
   }
 
-  // TODO: Rebuild this query to a dynamic query.
-  $sql = "SELECT identifier, count(*) count FROM {flood} WHERE event='failed_login_attempt_user' group by identifier";
+  $query = db_select('flood', 'f');
+  $query->addField('f', 'identifier');
+  $query->addExpression('count(*)', 'count');
+  $query->condition('f.event', 'failed_login_attempt_user');
+  $query->condition('f.timestamp', REQUEST_TIME - $config->get('flood_user_window'), '>');
+  $query->groupBy('identifier');
 
-  $results = db_query($sql);
+  $results = $query->execute();
   foreach ($results as $result) {
     // The identifier is "uid-ip", or a bare uid when flood_uid_only is set.
     $parts = explode('-', $result->identifier, 2);
