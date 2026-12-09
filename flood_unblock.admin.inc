@@ -161,10 +161,11 @@ function  _flood_unblock_get_entries() {
 
   $results = db_query($sql);
   foreach ($results as $result) {
-    $parts = explode('-', $result->identifier);
+    // The identifier is "uid-ip", or a bare uid when flood_uid_only is set.
+    $parts = explode('-', $result->identifier, 2);
     $result->uid = $parts[0];
-    $result->ip = $parts[1];
-    if (function_exists('smart_ip_get_location')) {
+    $result->ip = isset($parts[1]) ? $parts[1] : '';
+    if ($result->ip !== '' && function_exists('smart_ip_get_location')) {
       $location = smart_ip_get_location($result->ip);
       $location_string = sprintf(" (%s %s %s)", $location['city'], $location['region'], $location['country_code']);
     }
@@ -172,12 +173,12 @@ function  _flood_unblock_get_entries() {
       $location_string = '';
     }
 
-    $user = user_load($result->uid);
+    $account = user_load($result->uid);
     $entries[$result->identifier] = array(
       'type'     => 'user',
       'uid'      => $result->uid,
       'ip'       => $result->ip,
-      'username' => l($user->name, 'user/' . $user->uid),
+      'username' => $account ? l($account->name, 'user/' . $account->uid) : t('Deleted user (@uid)', array('@uid' => $result->uid)),
       'count'    => $result->count,
       'location' => $location_string,
     );
