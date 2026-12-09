@@ -129,7 +129,10 @@ function flood_unblock_bee_callback($arguments, $options) {
     }
   }
 
-  if ($cleared) {
+  if ($cleared == 1) {
+    bee_message(bt('Cleared 1 flood entry for !who.', array('!who' => $who)), 'success');
+  }
+  elseif ($cleared) {
     bee_message(bt('Cleared !count flood entries for !who.', array('!count' => $cleared, '!who' => $who)), 'success');
   }
   else {
