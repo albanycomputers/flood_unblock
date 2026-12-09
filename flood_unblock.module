@@ -29,7 +29,9 @@ function flood_unblock_menu() {
 function flood_unblock_permission() {
   return array(
     'access flood unblock' => array(
-      'title' => t('Access the flood unblock module'),
+      'title' => t('Unblock flood-controlled logins'),
+      'description' => t('View and clear failed login attempts, including the IP addresses they came from.'),
+      'restrict access' => TRUE,
     ),
   );
 }

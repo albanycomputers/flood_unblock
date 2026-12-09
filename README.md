@@ -8,6 +8,8 @@ Installation
 
 Install this module using the official Backdrop CMS instructions at https://backdropcms.org/guide/modules.
 
+Grant the "Unblock flood-controlled logins" permission to the roles that need it. It shows IP addresses, so give it to trusted roles only.
+
 Manage the flood table entries under "Administer" -> "Configuration" -> "User Accounts" -> "Flood Unblock".
 
 License
