@@ -40,7 +40,12 @@ function flood_unblock_settings() {
       'last'    => format_date($entry['last'], 'short'),
       'lifts'   => $entry['lifts'] ? format_date($entry['lifts'], 'short') : '',
     );
-    $map[$key] = array($entry['event'], $entry['identifier']);
+    // Plain text for the log: account name and/or IP address.
+    $who = $entry['name'];
+    if ($entry['ip'] !== '') {
+      $who = $who === '' ? $entry['ip'] : $who . ' (' . $entry['ip'] . ')';
+    }
+    $map[$key] = array($entry['event'], $entry['identifier'], $who, $entry['label']);
   }
 
   $form['map'] = array(
@@ -72,7 +77,64 @@ function flood_unblock_settings() {
     $form['submit']['#disabled'] = TRUE;
   }
 
+  $form['recent'] = flood_unblock_recent_clears();
+
   return $form;
+}
+
+/**
+ * Builds a table of the most recent unblocks, read from the database log.
+ *
+ * Clearing deletes the flood rows, so the log is the only record of who
+ * unblocked whom and when.
+ *
+ * @param int $limit
+ *   How many entries to show.
+ *
+ * @return array
+ *   A render array, or an empty array when Database logging is not enabled.
+ */
+function flood_unblock_recent_clears($limit = 10) {
+  if (!module_exists('dblog')) {
+    return array();
+  }
+  module_load_include('inc', 'dblog', 'dblog.admin');
+
+  $events = db_select('watchdog', 'w')
+    ->fields('w', array('wid', 'uid', 'message', 'variables', 'timestamp'))
+    ->condition('w.type', 'flood_unblock')
+    ->orderBy('w.wid', 'DESC')
+    ->range(0, $limit)
+    ->execute()
+    ->fetchAll();
+
+  $uids = array();
+  foreach ($events as $event) {
+    $uids[$event->uid] = $event->uid;
+  }
+  $accounts = $uids ? user_load_multiple($uids) : array();
+
+  $rows = array();
+  foreach ($events as $event) {
+    $rows[] = array(
+      format_date($event->timestamp, 'short'),
+      isset($accounts[$event->uid]) ? theme('username', array('account' => $accounts[$event->uid])) : t('Unknown'),
+      // Core's formatter: translates with the stored variables, then
+      // filter_xss_admin().
+      dblog_format_message($event),
+    );
+  }
+
+  return array(
+    '#type' => 'fieldset',
+    '#title' => t('Recently unblocked'),
+    'table' => array(
+      '#theme' => 'table',
+      '#header' => array(t('When'), t('By'), t('What')),
+      '#rows' => $rows,
+      '#empty' => t('Nothing has been unblocked yet.'),
+    ),
+  );
 }
 
 /**
@@ -97,8 +159,9 @@ function flood_unblock_settings_submit($form, &$form_state) {
   $map = $form_state['values']['map'];
   foreach (array_filter($form_state['values']['table']) as $key) {
     if (isset($map[$key])) {
-      list($event, $identifier) = $map[$key];
+      list($event, $identifier, $who, $label) = $map[$key];
       flood_unblock_clear_event($event, $identifier);
+      watchdog('flood_unblock', 'Unblocked %who: %type.', array('%who' => $who, '%type' => $label));
     }
   }
   backdrop_set_message(t('Flood entries cleared.'));
@@ -149,9 +212,11 @@ function  _flood_unblock_get_entries() {
       }
 
       $username = '';
+      $name = '';
       if (isset($uid)) {
         $account = user_load($uid);
-        $username = $account ? l($account->name, 'user/' . $account->uid) : t('Deleted user (@uid)', array('@uid' => $uid));
+        $name = $account ? $account->name : t('Deleted user (@uid)', array('@uid' => $uid));
+        $username = $account ? l($account->name, 'user/' . $account->uid) : $name;
       }
 
       // The block lifts when the limit-th most recent attempt leaves the
@@ -176,6 +241,7 @@ function  _flood_unblock_get_entries() {
         'uid'        => $uid,
         'ip'         => $ip,
         'username'   => $username,
+        'name'       => $name,
         'count'      => $result->count,
         'blocked'    => $result->count >= $limit,
         'last'       => (int) $result->last,
