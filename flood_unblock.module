@@ -37,6 +37,53 @@ function flood_unblock_permission() {
 }
 
 /**
+ * Returns the core user flood events this module lists.
+ *
+ * @return array
+ *   Keyed by flood event name. Each value has:
+ *   - label: Human-readable name of the event.
+ *   - identifier: What the flood identifier holds: 'ip', 'uid', or 'uid-ip'
+ *     (a uid and IP joined by a hyphen, or just a uid when the site has
+ *     "flood_uid_only" set).
+ *   - limit: The user.flood config key holding the threshold.
+ *   - window: The user.flood config key holding the window in seconds.
+ */
+function flood_unblock_events() {
+  return array(
+    'failed_login_attempt_user' => array(
+      'label' => t('Failed logins to one account'),
+      'identifier' => 'uid-ip',
+      'limit' => 'flood_user_limit',
+      'window' => 'flood_user_window',
+    ),
+    'failed_login_attempt_ip' => array(
+      'label' => t('Failed logins from one IP'),
+      'identifier' => 'ip',
+      'limit' => 'flood_ip_limit',
+      'window' => 'flood_ip_window',
+    ),
+    'pass_reset_user' => array(
+      'label' => t('Password reset requests for one account'),
+      'identifier' => 'uid',
+      'limit' => 'flood_user_limit',
+      'window' => 'flood_user_window',
+    ),
+    'pass_reset_ip' => array(
+      'label' => t('Password reset requests from one IP'),
+      'identifier' => 'ip',
+      'limit' => 'flood_ip_limit',
+      'window' => 'flood_ip_window',
+    ),
+    'failed_pass_validation_user' => array(
+      'label' => t('Wrong current password on the account form'),
+      'identifier' => 'uid',
+      'limit' => 'flood_user_limit',
+      'window' => 'flood_user_window',
+    ),
+  );
+}
+
+/**
  * Clears flood entries for an event.
  *
  * @param string $type
