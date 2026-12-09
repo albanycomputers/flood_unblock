@@ -20,6 +20,8 @@ function flood_unblock_settings() {
     'count'   => t('Count'),
     'uid'     => t('Account name'),
     'ip'      => t('IP Address'),
+    'last'    => t('Last attempt'),
+    'lifts'   => t('Block lifts'),
   );
 
   // Rows are keyed by a hash of event and identifier: the same IP or uid can
@@ -35,6 +37,8 @@ function flood_unblock_settings() {
       'count'   => $entry['count'],
       'uid'     => $entry['username'],
       'ip'      => check_plain($entry['ip'] . $entry['location']),
+      'last'    => format_date($entry['last'], 'short'),
+      'lifts'   => $entry['lifts'] ? format_date($entry['lifts'], 'short') : '',
     );
     $map[$key] = array($entry['event'], $entry['identifier']);
   }
@@ -116,6 +120,7 @@ function  _flood_unblock_get_entries() {
     $query = db_select('flood', 'f');
     $query->addField('f', 'identifier');
     $query->addExpression('count(*)', 'count');
+    $query->addExpression('MAX(f.timestamp)', 'last');
     $query->condition('f.event', $event);
     $query->condition('f.timestamp', REQUEST_TIME - $config->get($info['window']), '>');
     $query->groupBy('identifier');
@@ -149,6 +154,21 @@ function  _flood_unblock_get_entries() {
         $username = $account ? l($account->name, 'user/' . $account->uid) : t('Deleted user (@uid)', array('@uid' => $uid));
       }
 
+      // The block lifts when the limit-th most recent attempt leaves the
+      // window, as the count then drops below the limit.
+      $lifts = NULL;
+      if ($result->count >= $limit && $limit > 0) {
+        $nth = db_select('flood', 'f')
+          ->fields('f', array('timestamp'))
+          ->condition('f.event', $event)
+          ->condition('f.identifier', $result->identifier)
+          ->orderBy('f.timestamp', 'DESC')
+          ->range($limit - 1, 1)
+          ->execute()
+          ->fetchField();
+        $lifts = (int) $nth + $config->get($info['window']);
+      }
+
       $entries[md5($event . ' ' . $result->identifier)] = array(
         'event'      => $event,
         'identifier' => $result->identifier,
@@ -158,10 +178,17 @@ function  _flood_unblock_get_entries() {
         'username'   => $username,
         'count'      => $result->count,
         'blocked'    => $result->count >= $limit,
+        'last'       => (int) $result->last,
+        'lifts'      => $lifts,
         'location'   => $location_string,
       );
     }
   }
+
+  // Most recent attempt first.
+  uasort($entries, function ($a, $b) {
+    return $b['last'] - $a['last'];
+  });
 
   return $entries;
 }
