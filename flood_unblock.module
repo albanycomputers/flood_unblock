@@ -37,6 +37,59 @@ function flood_unblock_permission() {
 }
 
 /**
+ * Implements hook_block_info().
+ */
+function flood_unblock_block_info() {
+  $blocks['blocked'] = array(
+    'info' => t('Flood unblock: blocked logins'),
+    'description' => t('Accounts and IP addresses currently blocked by flood control, with a link to unblock them.'),
+  );
+
+  return $blocks;
+}
+
+/**
+ * Implements hook_block_view().
+ */
+function flood_unblock_block_view($delta = '') {
+  if ($delta != 'blocked' || !user_access('access flood unblock')) {
+    return array();
+  }
+  module_load_include('inc', 'flood_unblock', 'flood_unblock.admin');
+
+  $rows = array();
+  foreach (_flood_unblock_get_entries() as $entry) {
+    if (!$entry['blocked']) {
+      continue;
+    }
+    $who = $entry['username'];
+    if ($entry['ip'] !== '') {
+      $who .= ($who === '' ? '' : ' ') . check_plain($entry['ip'] . $entry['location']);
+    }
+    $rows[] = array(
+      $who,
+      check_plain($entry['label']),
+      t('in @time', array('@time' => format_interval($entry['lifts'] - REQUEST_TIME, 2))),
+    );
+  }
+
+  $content['table'] = array(
+    '#theme' => 'table',
+    '#header' => array(t('Who'), t('Block'), t('Lifts')),
+    '#rows' => $rows,
+    '#empty' => t('No one is blocked.'),
+  );
+  $content['link'] = array(
+    '#markup' => '<p>' . l(t('Manage flood entries'), 'admin/config/people/flood-unblock') . '</p>',
+  );
+
+  return array(
+    'subject' => t('Blocked logins'),
+    'content' => $content,
+  );
+}
+
+/**
  * Returns the core user flood events this module lists.
  *
  * @return array
