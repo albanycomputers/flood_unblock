@@ -13,28 +13,6 @@
  */
 function flood_unblock_settings() {
   $entries = _flood_unblock_get_entries();
-  $config = config('user.flood');
-  $ip_limit = $config->get('flood_ip_limit');
-  $user_limit = $config->get('flood_user_limit');
-
-  $blocks = array();
-  foreach ($entries as $identifier => $entry) {
-    $blocks[$identifier] = array(
-      'identifier' => $identifier,
-      'type'       => $entry['type'],
-      'count'      => $entry['count'],
-    );
-    if ($entry['type'] == 'ip') {
-      $blocks[$identifier]['ip'] = $entry['ip'] . $entry['location'];
-      $blocks[$identifier]['uid'] = '';
-      $blocks[$identifier]['blocked'] = $entry['count'] >= $ip_limit ? "Yes" : "";
-    }
-    if ($entry['type'] == 'user') {
-      $blocks[$identifier]['ip'] = $entry['ip'] . $entry['location'];
-      $blocks[$identifier]['uid'] = $entry['username'];
-      $blocks[$identifier]['blocked'] = $entry['count'] >= $user_limit ? "Yes" : "";
-    }
-  }
 
   $header = array(
     'blocked' => t('Blocked'),
@@ -44,30 +22,41 @@ function flood_unblock_settings() {
     'ip'      => t('IP Address'),
   );
 
+  // Rows are keyed by a hash of event and identifier: the same IP or uid can
+  // appear under several events, and the key must not change when the form
+  // is rebuilt on submit. The map back to event and identifier stays on the
+  // server.
   $options = array();
-  foreach ($blocks as $block) {
-    $options[$block['identifier']] = array(
-      'blocked' => $block['blocked'],
-      'type'    => $block['type'],
-      'count'   => $block['count'],
-      'uid'     => $block['uid'],
-      'ip'      => $block['ip'],
+  $map = array();
+  foreach ($entries as $key => $entry) {
+    $options[$key] = array(
+      'blocked' => $entry['blocked'] ? t('Yes') : '',
+      'type'    => check_plain($entry['label']),
+      'count'   => $entry['count'],
+      'uid'     => $entry['username'],
+      'ip'      => check_plain($entry['ip'] . $entry['location']),
     );
+    $map[$key] = array($entry['event'], $entry['identifier']);
   }
 
-  $prefix = '<p>There are two ways users are blocked:</p>' .
-    '<ul><li>Someone trying to log into the same account repeatedly.</li>' .
-    '<li>Multiple login attempts from the same IP address to one or more usernames.</li></ul>' .
-    '<p>Both types of blocks has different ';
-    $prefix .= l('settings', 'admin/config/people/login') . '</p>';
-  
+  $form['map'] = array(
+    '#type'  => 'value',
+    '#value' => $map,
+  );
+
+  $prefix = '<p>' . t('Backdrop temporarily blocks:') . '</p><ul>' .
+    '<li>' . t('an account after repeated failed logins to it;') . '</li>' .
+    '<li>' . t('an IP address after repeated failed logins from it;') . '</li>' .
+    '<li>' . t('password reset requests, per account and per IP address, after too many;') . '</li>' .
+    '<li>' . t('changes to an account after the current password is entered wrongly too often.') . '</li></ul>' .
+    '<p>' . t('The limits are set on the <a href="@url">account settings</a> page.', array('@url' => url('admin/config/people/login'))) . '</p>';
 
   $form['table'] = array(
     '#type'    => 'tableselect',
     '#header'  => $header,
     '#options' => $options,
-    '#empty'   => t('There are no failed logins at this time.'),
-    '#prefix'  => t($prefix),
+    '#empty'   => t('There are no flood entries at this time.'),
+    '#prefix'  => $prefix,
   );
 
   $form['submit'] = array(
@@ -101,23 +90,11 @@ function flood_unblock_settings_validate($form, &$form_state) {
  * The submit function.
  */
 function flood_unblock_settings_submit($form, &$form_state) {
-  foreach ($form_state['values']['table'] as $value) {
-    if ($value <> "0") {
-      $type = $form['table']['#options'][$value]['type'];
-      switch ($type) {
-        case 'ip':
-          $type = 'failed_login_attempt_ip';
-          break;
-
-        case 'user':
-          $type = 'failed_login_attempt_user';
-          break;
-
-      }
-
-      $identifier = $value;
-      flood_unblock_clear_event($type, $identifier);
-
+  $map = $form_state['values']['map'];
+  foreach (array_filter($form_state['values']['table']) as $key) {
+    if (isset($map[$key])) {
+      list($event, $identifier) = $map[$key];
+      flood_unblock_clear_event($event, $identifier);
     }
   }
   backdrop_set_message(t('Flood entries cleared.'));
@@ -133,64 +110,57 @@ function  _flood_unblock_get_entries() {
   $entries = array();
   $config = config('user.flood');
 
-  // Count only attempts inside the event's window, as flood_is_allowed()
-  // does. Older rows no longer count towards a block and wait for cron.
-  $query = db_select('flood', 'f');
-  $query->addField('f', 'identifier');
-  $query->addField('f', 'identifier', 'ip');
-  $query->addExpression('count(*)', 'count');
-  $query->condition('f.event', 'failed_login_attempt_ip');
-  $query->condition('f.timestamp', REQUEST_TIME - $config->get('flood_ip_window'), '>');
-  $query->groupBy('identifier');
+  foreach (flood_unblock_events() as $event => $info) {
+    // Count only attempts inside the event's window, as flood_is_allowed()
+    // does. Older rows no longer count towards a block and wait for cron.
+    $query = db_select('flood', 'f');
+    $query->addField('f', 'identifier');
+    $query->addExpression('count(*)', 'count');
+    $query->condition('f.event', $event);
+    $query->condition('f.timestamp', REQUEST_TIME - $config->get($info['window']), '>');
+    $query->groupBy('identifier');
+    $results = $query->execute();
 
-  $results = $query->execute();
+    $limit = $config->get($info['limit']);
+    foreach ($results as $result) {
+      $uid = NULL;
+      $ip = '';
+      if ($info['identifier'] == 'ip') {
+        $ip = $result->identifier;
+      }
+      else {
+        // "uid-ip" splits into both parts; a bare uid (always for 'uid'
+        // events, and for 'uid-ip' events when flood_uid_only is set) has no
+        // IP part.
+        $parts = explode('-', $result->identifier, 2);
+        $uid = $parts[0];
+        $ip = isset($parts[1]) ? $parts[1] : '';
+      }
 
-  foreach ($results as $result) {
-    if (function_exists('smart_ip_get_location')) {
-      $location = smart_ip_get_location($result->ip);
-      $location_string = sprintf(" (%s %s %s)", $location['city'], $location['region'], $location['country_code']);
-    }
-    else {
       $location_string = '';
-    }
-    $entries[$result->identifier] = array(
-      'type'     => 'ip',
-      'ip'       => $result->ip,
-      'count'    => $result->count,
-      'location' => $location_string,
-    );
-  }
+      if ($ip !== '' && function_exists('smart_ip_get_location')) {
+        $location = smart_ip_get_location($ip);
+        $location_string = sprintf(" (%s %s %s)", $location['city'], $location['region'], $location['country_code']);
+      }
 
-  $query = db_select('flood', 'f');
-  $query->addField('f', 'identifier');
-  $query->addExpression('count(*)', 'count');
-  $query->condition('f.event', 'failed_login_attempt_user');
-  $query->condition('f.timestamp', REQUEST_TIME - $config->get('flood_user_window'), '>');
-  $query->groupBy('identifier');
+      $username = '';
+      if (isset($uid)) {
+        $account = user_load($uid);
+        $username = $account ? l($account->name, 'user/' . $account->uid) : t('Deleted user (@uid)', array('@uid' => $uid));
+      }
 
-  $results = $query->execute();
-  foreach ($results as $result) {
-    // The identifier is "uid-ip", or a bare uid when flood_uid_only is set.
-    $parts = explode('-', $result->identifier, 2);
-    $result->uid = $parts[0];
-    $result->ip = isset($parts[1]) ? $parts[1] : '';
-    if ($result->ip !== '' && function_exists('smart_ip_get_location')) {
-      $location = smart_ip_get_location($result->ip);
-      $location_string = sprintf(" (%s %s %s)", $location['city'], $location['region'], $location['country_code']);
+      $entries[md5($event . ' ' . $result->identifier)] = array(
+        'event'      => $event,
+        'identifier' => $result->identifier,
+        'label'      => $info['label'],
+        'uid'        => $uid,
+        'ip'         => $ip,
+        'username'   => $username,
+        'count'      => $result->count,
+        'blocked'    => $result->count >= $limit,
+        'location'   => $location_string,
+      );
     }
-    else {
-      $location_string = '';
-    }
-
-    $account = user_load($result->uid);
-    $entries[$result->identifier] = array(
-      'type'     => 'user',
-      'uid'      => $result->uid,
-      'ip'       => $result->ip,
-      'username' => $account ? l($account->name, 'user/' . $account->uid) : t('Deleted user (@uid)', array('@uid' => $result->uid)),
-      'count'    => $result->count,
-      'location' => $location_string,
-    );
   }
 
   return $entries;
